@@ -670,7 +670,7 @@ const subs=[],seen=new Set(),links=new Map();let closed=false,downT=null;
 const api={cid,pid:1,alive:false,url:'',
 publish(topic,obj){const o=Object.assign({i:Math.random().toString(36).slice(2,10)},obj);links.forEach(a=>{try{a.publish(topic,o)}catch(e){}})},
 sub(topic){if(!subs.includes(topic))subs.push(topic);links.forEach(a=>{try{a.sub(topic)}catch(e){}})},
-close(){closed=true;api.alive=false;clearTimeout(downT);links.forEach(a=>{try{a.close()}catch(e){}});links.clear()}};
+names(){return[...links.keys()].map(u=>u.replace(/^wss?:\/\//,'').split(/[:\/]/)[0].replace(/^(broker|test|mqtt)\./,'').split('.')[0])},close(){closed=true;api.alive=false;clearTimeout(downT);links.forEach(a=>{try{a.close()}catch(e){}});links.clear()}};
 const handle=(topic,m)=>{if(m.i){if(seen.has(m.i))return;seen.add(m.i);if(seen.size>800)seen.delete(seen.values().next().value)}onMsg(topic,m)};
 const alive=()=>{api.alive=links.size>0;if(api.alive){clearTimeout(downT);downT=null}else if(!downT&&!closed)downT=setTimeout(()=>{downT=null;if(!links.size&&!closed){api.close();onClose()}},15000)};
 let fails=0,okOnce=false,n=0;
@@ -1017,9 +1017,12 @@ function roomCopy(btn){if(!room)return;copyText(room.code);const o=btn.textConte
 async function roomJoin(){const f=isF(),code=$(f?'fRoomIn':'roomIn').value.toUpperCase().replace(/[^A-Z0-9]/g,'');if(code.length<4){rst('Введи код комнаты из 4 символов');return}
 if(room&&code===room.code){rst('Это твой собственный код 🙂');return}
 const api=await roomConnect();if(!api)return;if(pending){clearTimeout(pending.t);pending=null}if(fJoinPend){clearTimeout(fJoinPend);fJoinPend=null}rst('📡 Ищу комнату '+code+'…');
-const tm=setTimeout(()=>{pending=null;fJoinPend=null;rst('🔎 Комната '+code+' не найдена. Проверь код: хозяин должен быть на экране комнаты.')},8000);
+const cm=f?{k:'call',c:api.cid,f:nick,r:'ffa'}:{k:'call',c:api.cid,f:nick};cm.i='j'+Math.random().toString(36).slice(2,10);const topic='hkk26/u/'+nid('#'+code);
+const tm=setTimeout(()=>{clearInterval(rt);pending=null;fJoinPend=null;rst('🔎 Комната '+code+' не найдена. Проверь код: хозяин должен быть на экране комнаты и с такой же версией игры. Твои серверы: '+(api.names().join(', ')||'нет')+'.')},14000);
+const still=()=>f?fJoinPend===tm:(pending&&pending.t===tm);
+const rt=setInterval(()=>{if(!still()||!mq||!mq.alive){clearInterval(rt);return}mq.publish(topic,cm)},1500);
 if(f)fJoinPend=tm;else pending={t:tm};
-api.publish('hkk26/u/'+nid('#'+code),f?{k:'call',c:api.cid,f:nick,r:'ffa'}:{k:'call',c:api.cid,f:nick})}
+api.publish(topic,cm)}
 function fRoomCall(m){if(!room||room.kind!=='ffa'||(S&&S.ffa&&!S.over)){mq.publish('hkk26/c/'+m.c,{k:'full',c:mq.cid});return}
 let k=1;while(k<=3&&fConns[k])k++;if(k>3){mq.publish('hkk26/c/'+m.c,{k:'full',c:mq.cid});return}
 fHost=true;const w=mkRelay(m.c);fRel[m.c]=w;const c={pc:null,w,ready:false};fConns[k]=c;
