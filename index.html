@@ -335,7 +335,7 @@ h1{font-size:clamp(22px,7vw,32px)}.sub{margin-bottom:12px}
 <textarea id="replyBox" readonly rows="3" placeholder="Здесь появится твой ответный код"></textarea><button class="btn gold sm" onclick="copyBox('replyBox',this)">📋 Скопировать ответ</button></div></div></div>
 <div id="paneNick" hidden><label class="lbl">Ник соперника</label><input id="oppNick" maxlength="14" placeholder="Введи ник друга" autocomplete="off" onkeydown="if(event.key==='Enter')challenge()">
 <button class="btn big" id="chBtn" onclick="challenge()">⚔ Вызвать на дуэль</button><label class="lbl" style="margin-top:1rem">Сейчас в сети</label><div id="plist" class="plist"></div></div>
-<div class="lobstat" id="lobStat"></div></div>
+<div class="lobstat" id="lobStat"></div><div id="srvStat" style="text-align:center;font-size:.8rem;color:#a8a3d8;margin:.4rem 0;word-break:break-word"></div></div>
 <div class="row"><button class="btn ghost" onclick="toMenu()">🏠 В меню</button></div></div>
 
 <div class="screen" id="s-battle"><div class="glass bar">
@@ -641,6 +641,7 @@ const PFX='hkk26-';
 function nid(s){s=s.trim().toLowerCase();let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<s.length;i++){const ch=s.charCodeAt(i);h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677)}
 h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);return(4294967296*(2097151&h2)+(h1>>>0)).toString(36)}
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+setInterval(()=>{const e=document.getElementById('srvStat');if(e)e.textContent=(typeof mq!=='undefined'&&mq&&mq.diag)?'Серверы: '+mq.diag():''},1000);
 function lob(t){$('lobStat').textContent=t}
 function oSend(m){if(S&&S.ffa){if(m.t==='emote')fSendAll({a:'emo',i:m.i});else if(m.t==='surrender')fSendAll({a:'sur'});return}try{if(conn&&conn.open)conn.send(m)}catch(e){}}
 function goLobby(){$('lobNick').textContent=nick;show('s-lobby');lobTab('room')}
@@ -666,21 +667,21 @@ if(len<0||buf.length<i+len)break;const first=buf[0],body=buf.slice(i,i+len);buf=
 if(ty===2){if(done)continue;done=true;clearTimeout(to);if(body[1]===0){api.alive=true;ping=setInterval(()=>{try{ws.send(new Uint8Array([0xC0,0]))}catch(e){}},15000);res(api)}else rej(new Error('отказ '+body[1]))}
 else if(ty===3){const qos=(first>>1)&3,tl=(body[0]<<8)|body[1],topic=td.decode(body.slice(2,2+tl)),off=2+tl+(qos?2:0);let o=null;try{o=JSON.parse(td.decode(body.slice(off)))}catch(e){}if(o)onMsg(topic,o)}}}})}
 async function mqConnect(onMsg,onClose){const cid='hk'+Math.random().toString(36).slice(2,9)+Date.now().toString(36);
-const subs=[],seen=new Set(),links=new Map();let closed=false,downT=null;
+const subs=[],seen=new Set(),links=new Map();let closed=false,downT=null;const st={};const sn=u=>u.replace(/^wss?:\/\//,'').split(/[:\/]/)[0].replace(/^(broker|test|mqtt|public)\./,'').split('.')[0];
 const api={cid,pid:1,alive:false,url:'',
 publish(topic,obj){const o=Object.assign({i:Math.random().toString(36).slice(2,10)},obj);links.forEach(a=>{try{a.publish(topic,o)}catch(e){}})},
 sub(topic){if(!subs.includes(topic))subs.push(topic);links.forEach(a=>{try{a.sub(topic)}catch(e){}})},
-names(){return[...links.keys()].map(u=>u.replace(/^wss?:\/\//,'').split(/[:\/]/)[0].replace(/^(broker|test|mqtt)\./,'').split('.')[0])},close(){closed=true;api.alive=false;clearTimeout(downT);links.forEach(a=>{try{a.close()}catch(e){}});links.clear()}};
+diag(){return BROKERS.map(u=>sn(u)+' '+(st[u]||'…')).join(' · ')},names(){return[...links.keys()].map(u=>u.replace(/^wss?:\/\//,'').split(/[:\/]/)[0].replace(/^(broker|test|mqtt)\./,'').split('.')[0])},close(){closed=true;api.alive=false;clearTimeout(downT);links.forEach(a=>{try{a.close()}catch(e){}});links.clear()}};
 const handle=(topic,m)=>{if(m.i){if(seen.has(m.i))return;seen.add(m.i);if(seen.size>800)seen.delete(seen.values().next().value)}onMsg(topic,m)};
 const alive=()=>{api.alive=links.size>0;if(api.alive){clearTimeout(downT);downT=null}else if(!downT&&!closed)downT=setTimeout(()=>{downT=null;if(!links.size&&!closed){api.close();onClose()}},15000)};
 let fails=0,okOnce=false,n=0;
 return await new Promise((res,rej)=>{
-const link=u=>{const id=cid+'_'+(n++);const go=async()=>{if(closed)return;
-try{const a=await tryBroker(u,id,handle,()=>{links.delete(u);alive();if(!closed)setTimeout(go,3000)});
+const link=u=>{const id=cid+'_'+(n++);const go=async()=>{if(closed)return;st[u]='⏳';
+try{const a=await tryBroker(u,id,handle,()=>{links.delete(u);st[u]='🔁 обрыв';alive();if(!closed)setTimeout(go,3000)});
 if(closed){a.close();return}
-subs.forEach(t=>a.sub(t));links.set(u,a);api.url=u;alive();
+subs.forEach(t=>a.sub(t));links.set(u,a);st[u]='✅';api.url=u;alive();
 if(!okOnce){okOnce=true;setTimeout(()=>res(api),1200)}}
-catch(e){if(!okOnce){if(++fails>=BROKERS.length){closed=true;rej(e)}}else setTimeout(go,10000)}};go()};
+catch(e){st[u]='❌ '+e.message;if(!okOnce){if(++fails>=BROKERS.length){closed=true;rej(new Error(api.diag()))}}else setTimeout(go,10000)}};go()};
 BROKERS.forEach(link)})}
 function mkRelay(pcid){const w={pc:pcid,open:false,h:{},last:Date.now(),on(e,f){this.h[e]=f},emit(e,a){this.h[e]&&this.h[e](a)},
 send(m){if(mq&&mq.alive)mq.publish('hkk26/c/'+pcid,{k:'g',c:mq.cid,d:m})},
