@@ -645,7 +645,7 @@ function lob(t){$('lobStat').textContent=t}
 function oSend(m){if(S&&S.ffa){if(m.t==='emote')fSendAll({a:'emo',i:m.i});else if(m.t==='surrender')fSendAll({a:'sur'});return}try{if(conn&&conn.open)conn.send(m)}catch(e){}}
 function goLobby(){$('lobNick').textContent=nick;show('s-lobby');lobTab('room')}
 
-const BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081'];
+const BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081','wss://mqtt.eclipseprojects.io:443/mqtt'];
 const te=new TextEncoder(),td=new TextDecoder();
 const mqStr=s=>{const b=te.encode(s);return[b.length>>8,b.length&255,...b]};
 function mqLen(n){const o=[];do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=128;o.push(d)}while(n>0);return o}
@@ -663,10 +663,25 @@ ws.onclose=()=>{clearInterval(ping);if(!done){done=true;clearTimeout(to);rej(new
 ws.onmessage=ev=>{const nb=new Uint8Array(ev.data);const t=new Uint8Array(buf.length+nb.length);t.set(buf);t.set(nb,buf.length);buf=t;
 for(;;){if(buf.length<2)break;let mul=1,len=0,i=1,b;do{if(i>=buf.length){len=-1;break}b=buf[i++];len+=(b&127)*mul;mul*=128}while(b&128);
 if(len<0||buf.length<i+len)break;const first=buf[0],body=buf.slice(i,i+len);buf=buf.slice(i+len);const ty=first>>4;
-if(ty===2){if(done)continue;done=true;clearTimeout(to);if(body[1]===0){api.alive=true;ping=setInterval(()=>{try{ws.send(new Uint8Array([0xC0,0]))}catch(e){}},25000);res(api)}else rej(new Error('отказ '+body[1]))}
+if(ty===2){if(done)continue;done=true;clearTimeout(to);if(body[1]===0){api.alive=true;ping=setInterval(()=>{try{ws.send(new Uint8Array([0xC0,0]))}catch(e){}},15000);res(api)}else rej(new Error('отказ '+body[1]))}
 else if(ty===3){const qos=(first>>1)&3,tl=(body[0]<<8)|body[1],topic=td.decode(body.slice(2,2+tl)),off=2+tl+(qos?2:0);let o=null;try{o=JSON.parse(td.decode(body.slice(off)))}catch(e){}if(o)onMsg(topic,o)}}}})}
-async function mqConnect(onMsg,onClose){const cid='hk'+Math.random().toString(36).slice(2,9)+Date.now().toString(36);let last='';
-for(const u of BROKERS){try{return await tryBroker(u,cid,onMsg,onClose)}catch(e){last=e.message}}throw new Error(last||'нет доступа')}
+async function mqConnect(onMsg,onClose){const cid='hk'+Math.random().toString(36).slice(2,9)+Date.now().toString(36);
+const subs=[],seen=new Set(),links=new Map();let closed=false,downT=null;
+const api={cid,pid:1,alive:false,url:'',
+publish(topic,obj){const o=Object.assign({i:Math.random().toString(36).slice(2,10)},obj);links.forEach(a=>{try{a.publish(topic,o)}catch(e){}})},
+sub(topic){if(!subs.includes(topic))subs.push(topic);links.forEach(a=>{try{a.sub(topic)}catch(e){}})},
+close(){closed=true;api.alive=false;clearTimeout(downT);links.forEach(a=>{try{a.close()}catch(e){}});links.clear()}};
+const handle=(topic,m)=>{if(m.i){if(seen.has(m.i))return;seen.add(m.i);if(seen.size>800)seen.delete(seen.values().next().value)}onMsg(topic,m)};
+const alive=()=>{api.alive=links.size>0;if(api.alive){clearTimeout(downT);downT=null}else if(!downT&&!closed)downT=setTimeout(()=>{downT=null;if(!links.size&&!closed){api.close();onClose()}},15000)};
+let fails=0,okOnce=false,n=0;
+return await new Promise((res,rej)=>{
+const link=u=>{const id=cid+'_'+(n++);const go=async()=>{if(closed)return;
+try{const a=await tryBroker(u,id,handle,()=>{links.delete(u);alive();if(!closed)setTimeout(go,3000)});
+if(closed){a.close();return}
+subs.forEach(t=>a.sub(t));links.set(u,a);api.url=u;alive();
+if(!okOnce){okOnce=true;setTimeout(()=>res(api),1200)}}
+catch(e){if(!okOnce){if(++fails>=BROKERS.length){closed=true;rej(e)}}else setTimeout(go,10000)}};go()};
+BROKERS.forEach(link)})}
 function mkRelay(pcid){const w={pc:pcid,open:false,h:{},last:Date.now(),on(e,f){this.h[e]=f},emit(e,a){this.h[e]&&this.h[e](a)},
 send(m){if(mq&&mq.alive)mq.publish('hkk26/c/'+pcid,{k:'g',c:mq.cid,d:m})},
 fireOpen(){w.open=true;w.last=Date.now();w.hb=setInterval(()=>{if(!w.open)return;try{mq.publish('hkk26/c/'+pcid,{k:'hb',c:mq.cid})}catch(e){}
@@ -682,8 +697,8 @@ if(m.k==='call'&&room&&room.kind==='ffa'){mq.publish('hkk26/c/'+m.c,{k:'busy',c:
 if(m.k==='who'){mq.publish('hkk26/c/'+m.c,{k:'taken',c:mq.cid});return}
 if(m.k==='taken'){takenFlag=true;lob('⛔ Ник «'+nick+'» уже занят другим игроком в сети. Вернись в меню и выбери другой ник.');$('chBtn').disabled=true;return}
 if(m.k==='call'){if(conn){mq.publish('hkk26/c/'+m.c,{k:'busy',c:mq.cid});return}
-const w=mkRelay(m.c);setupConn(w,false);lob('📨 Вызов от «'+m.f+'»…');mq.publish('hkk26/c/'+m.c,{k:'ok',c:mq.cid,f:nick});setTimeout(()=>w.fireOpen(),0);return}
-if(m.k==='ok'){if(!pending||conn)return;clearTimeout(pending.t);pending=null;const w=mkRelay(m.c);setupConn(w,true);setTimeout(()=>w.fireOpen(),0);return}
+const w=mkRelay(m.c);setupConn(w,false);lob('📨 Вызов от «'+m.f+'»…');mq.publish('hkk26/c/'+m.c,{k:'ok',c:mq.cid,f:nick});w.fireOpen();return}
+if(m.k==='ok'){if(!pending||conn)return;clearTimeout(pending.t);pending=null;const w=mkRelay(m.c);setupConn(w,true);w.fireOpen();return}
 if(m.k==='busy'){if(pending){clearTimeout(pending.t);pending=null}lob('⏳ Игрок сейчас занят другой дуэлью. Попробуй позже.');$('chBtn').disabled=false;return}
 if(!conn||conn.pc!==m.c)return;
 if(m.k==='g'){conn.last=Date.now();conn.emit('data',m.d)}
@@ -713,7 +728,7 @@ if(pending)clearTimeout(pending.t);$('chBtn').disabled=true;lob('📡 Вызыв
 pending={t:setTimeout(()=>{pending=null;$('chBtn').disabled=false;lob('🔎 Игрок «'+n+'» не отвечает. Он должен открыть игру, выбрать «Играть онлайн» и дойти до этого экрана. Проверь, как написан ник.')},6000)};
 mq.publish('hkk26/u/'+nid(n),{k:'call',c:mq.cid,f:nick})}
 window.addEventListener('beforeunload',()=>{try{if(conn)conn.close();if(mq)mq.close()}catch(e){}});
-function setupConn(c,host){conn=c;isHost=host;oHello=null;rm={me:false,opp:false};
+function setupConn(c,host){conn=c;isHost=host;oHello=null;window._ps=null;rm={me:false,opp:false};
 c.on('open',()=>c.send({t:'hello',nick,hero,deck:deckSel.slice(),av:myAv()}));
 c.on('data',d=>{if(d&&d.t==='emote'){showEmote('e',d.i);return}oq.push(d);pumpQ()});c.on('close',()=>onConnClose(c));c.on('error',()=>onConnClose(c))}
 function onConnClose(c){if(c!==conn)return;conn=null;
@@ -725,8 +740,8 @@ function hostRestart(){rm={me:false,opp:false};const seed=(Math.random()*2147483
 function again(){if(S&&S.online){rm.me=true;oSend({t:'rematch'});$('againBtn').disabled=true;$('againBtn').textContent='⏳ Ждём соперника…';if(isHost&&rm.opp)hostRestart()}else newBattle()}
 async function oHandle(m){if(!m||!m.t)return;
 if(m.t==='hello'){if(!HEROES.some(x=>x.id===m.hero)||!Array.isArray(m.deck)||m.deck.length!==8||!m.deck.every(id=>CARDS.some(c=>c.id===id)))return;
-oHello=m;lob('🎮 Соперник: '+m.nick+'. Начинаем!');if(isHost){const seed=(Math.random()*2147483647)|0;oSend({t:'start',seed,rm:RM});startOnline(seed)}return}
-if(m.t==='start'){if(isHost||!oHello)return;rm={me:false,opp:false};RM=!!m.rm;startOnline(m.seed);return}
+oHello=m;lob('🎮 Соперник: '+m.nick+'. Начинаем!');if(!isHost&&window._ps){const ps=window._ps;window._ps=null;rm={me:false,opp:false};RM=!!ps.rm;startOnline(ps.seed);return}if(isHost){const seed=(Math.random()*2147483647)|0;oSend({t:'start',seed,rm:RM});startOnline(seed)}return}
+if(m.t==='start'){if(isHost)return;if(!oHello){window._ps=m;return}window._ps=null;rm={me:false,opp:false};RM=!!m.rm;startOnline(m.seed);return}
 if(m.t==='rematch'){rm.opp=true;if(isHost&&rm.me)hostRestart();return}
 if(!S||!S.online||S.over)return;
 if(m.t==='myend'){await oEnd('p');return}
@@ -1001,7 +1016,7 @@ rst(f?'✅ Комната создана. Друзья вводят код '+cod
 function roomCopy(btn){if(!room)return;copyText(room.code);const o=btn.textContent;btn.textContent='✅ Скопировано';setTimeout(()=>btn.textContent=o,1500)}
 async function roomJoin(){const f=isF(),code=$(f?'fRoomIn':'roomIn').value.toUpperCase().replace(/[^A-Z0-9]/g,'');if(code.length<4){rst('Введи код комнаты из 4 символов');return}
 if(room&&code===room.code){rst('Это твой собственный код 🙂');return}
-const api=await roomConnect();if(!api)return;rst('📡 Ищу комнату '+code+'…');
+const api=await roomConnect();if(!api)return;if(pending){clearTimeout(pending.t);pending=null}if(fJoinPend){clearTimeout(fJoinPend);fJoinPend=null}rst('📡 Ищу комнату '+code+'…');
 const tm=setTimeout(()=>{pending=null;fJoinPend=null;rst('🔎 Комната '+code+' не найдена. Проверь код: хозяин должен быть на экране комнаты.')},8000);
 if(f)fJoinPend=tm;else pending={t:tm};
 api.publish('hkk26/u/'+nid('#'+code),f?{k:'call',c:api.cid,f:nick,r:'ffa'}:{k:'call',c:api.cid,f:nick})}
